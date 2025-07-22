@@ -20,4 +20,4 @@ def main() -> list[str]:
 
 
 if __name__ == "__main__":
-    main()
+    main.deploy(name="my-first-deployment", work_pool_name="my-work-pool")
