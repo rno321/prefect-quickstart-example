@@ -1,0 +1,18 @@
+# prefect.yaml
+name: quickstart
+version: "0.1.0"
+
+pull:
+  - prefect.deployments.steps.git_clone: &clone_repo
+      repository: https://github.com/rno321/prefect-quickstart-example.git
+      branch: main
+
+deployments:
+  - name: my-first-deployment
+    entrypoint: 01_getting_started.py:main
+    work_pool:
+      name: default-work-pool
+      job_variables:
+        env:
+          EXECUTION_ENVIRONMENT: staging
+          MY_NOT_SO_SECRET_CONFIG: plumbus

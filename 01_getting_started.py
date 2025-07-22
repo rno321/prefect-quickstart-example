@@ -24,4 +24,4 @@ if __name__ == "__main__":
     if "--test" in sys.argv:
         main()  # Run flow directly
     else:
-        main.deploy(name="my-first-deployment", work_pool_name="my-work-pool")
+        main.deploy(cron="0 * * * *")
