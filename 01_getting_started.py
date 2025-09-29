@@ -1,18 +1,21 @@
 from prefect import flow, task
 import random
 
+
 @task
 def get_customer_ids() -> list[str]:
     # Fetch customer IDs from a database or API
-    return [f"customer{n}" for n in random.choices(range(100), k=50)]
+    return [f"customer{n}" for n in random.choices(range(100), k=10)]
+
 
 @task
 def process_customer(customer_id: str) -> str:
     # Process a single customer
     return f"Processed {customer_id}"
 
+
 @flow
-def main() -> list[str]:
+def customer_flow() -> list[str]:
     customer_ids = get_customer_ids()
     # Map the process_customer task across all customer IDs
     results = process_customer.map(customer_ids)
@@ -21,7 +24,10 @@ def main() -> list[str]:
 
 if __name__ == "__main__":
     import sys
+
     if "--test" in sys.argv:
-        main()  # Run flow directly
+        customer_flow()  # Run flow directly
     else:
-        main.deploy(cron="0 * * * *")
+        customer_flow.serve(
+            name="my-first-deployment", cron="0 8 * * *"  # Run every day at 8:00 AM
+        )
