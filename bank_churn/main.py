@@ -10,7 +10,7 @@ from sklearn.preprocessing import MinMaxScaler, OrdinalEncoder
 
 
 @task(
-    retries=3, 
+    retries=3,
     retry_delay_seconds=[10, 20, 30],
     log_prints=True,
 )
@@ -21,7 +21,7 @@ def load_data(filename: str):
     return bank_df
 
 
-@task
+@task()
 def preprocessing(bank_df: pd.DataFrame):
     cat_col = [1, 2]
     num_col = [0, 3, 4, 5, 6, 7, 8, 9]
@@ -57,7 +57,7 @@ def data_split(bank_df: pd.DataFrame):
     # Identify numerical and categorical columns
 
 
-@task
+@task()
 def train_model(X_train, X_test, y_train):
     # Selecting the best features
     KBest = SelectKBest(chi2, k="all")
@@ -86,7 +86,7 @@ def evaluate_model(y_test, prediction: pd.DataFrame):
 
 @task
 def save_model(model: LogisticRegression):
-    sio.dump(model, "bank_model.skops")
+    sio.dump(model, "./bank_churn/bank_model.skops")
 
 
 @flow(
@@ -107,4 +107,3 @@ def ml_workflow(filename: str = "./bank_churn/train.csv"):
 
 if __name__ == "__main__":
     ml_workflow()
-
