@@ -7,6 +7,11 @@ requires-python = ">=3.10"
 dependencies = [
     "prefect",
     "prefect-cloud",
+    "pandas",
+    "scikit-learn",
+    "numpy",
+    "matplotlib",
+    "skops",
 ]
 
 [project.scripts]
