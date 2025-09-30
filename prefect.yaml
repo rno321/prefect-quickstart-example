@@ -1,18 +1,180 @@
-# prefect.yaml
+# prefect.yaml - Azure-targeted deployment configuration
 name: quickstart
 version: "0.1.0"
+prefect-version: null
 
+# ============================================================================
+# BUILD SECTION - Build Docker images for Azure Container Registry (ACR)
+# ============================================================================
+# This builds a Docker image with your code BAKED IN (dockerfile: auto)
+# The image contains: Python environment + dependencies + your flow code
+build:
+  - prefect_docker.deployments.steps.build_docker_image:
+      id: build-image
+      requires: prefect-docker>=0.3.0
+      image_name: "{{ $AZURE_REGISTRY_URL }}/quickstart" # e.g., myregistry.azurecr.io/quickstart
+      tag: "{{ $IMAGE_TAG or 'latest' }}"
+      dockerfile: auto # Auto-generates Dockerfile and copies all code into image
+      platform: "linux/amd64" # For Azure Container Instances
+      build_kwargs:
+        labels:
+          environment: "{{ $ENVIRONMENT or 'staging' }}"
+          version: "{{ $IMAGE_TAG or 'latest' }}"
+
+# ============================================================================
+# PUSH SECTION - Push to Azure Container Registry
+# ============================================================================
+# Push the Docker image (which already contains the code) to ACR
+push:
+  - prefect_docker.deployments.steps.push_docker_image:
+      requires: prefect-docker>=0.3.0
+      image_name: "{{ build-image.image_name }}"
+      tag: "{{ build-image.tag }}"
+      credentials:
+        username: "{{ $AZURE_ACR_USERNAME }}"
+        password: "{{ $AZURE_ACR_PASSWORD }}"
+
+  # ⚠️ ALTERNATIVE: Push code to Azure Blob Storage (for Pattern 2)
+  # Only use this if you're NOT baking code into the Docker image
+  # - prefect_azure.deployments.steps.push_to_azure_blob_storage:
+  #     id: push-code
+  #     requires: prefect-azure>=0.2.0
+  #     container: "prefect-flows"
+  #     folder: "quickstart"
+  #     credentials: "{{ prefect.blocks.azure-blob-storage-credentials.azure-creds }}"
+
+# ============================================================================
+# PULL SECTION - Pull code in Azure execution environments
+# ============================================================================
+# When using "dockerfile: auto", code is BAKED INTO the Docker image during build.
+# The image already contains all code, so we just set the working directory.
 pull:
-  - prefect.deployments.steps.git_clone: &clone_repo
-      repository: https://github.com/rno321/prefect-quickstart-example.git
-      branch: main
+  - prefect.deployments.steps.set_working_directory:
+      directory: /opt/prefect/flows
 
-deployments:
-  - name: my-first-deployment
-    entrypoint: 01_getting_started.py:main
-    work_pool:
-      name: default-work-pool
+  # ⚠️ ALTERNATIVE PATTERNS - Choose based on your deployment strategy:
+
+  # Pattern A: Git clone at runtime (if code NOT in Docker image)
+  # Use this if you build a base image and pull code fresh each run
+  # - prefect.deployments.steps.git_clone:
+  #     repository: https://github.com/rno321/prefect-quickstart-example.git
+  #     branch: "{{ $GIT_BRANCH or 'main' }}"
+  #     access_token: "{{ $AZURE_DEVOPS_PAT }}" # For private repos
+
+  # Pattern B: Azure Blob Storage at runtime
+  # Use this for serverless scenarios where code is in blob storage
+  # - prefect_azure.deployments.steps.pull_from_azure_blob_storage:
+  #     requires: prefect-azure>=0.2.0
+  #     container: "prefect-flows"
+  #     folder: "quickstart"
+  #     credentials: "{{ prefect.blocks.azure-blob-storage-credentials.azure-creds }}"
+
+# ============================================================================
+# SHARED CONFIGURATION - Reusable YAML anchors
+# ============================================================================
+definitions:
+  schedules:
+    daily_morning: &daily_morning
+      cron: "0 8 * * *"
+      timezone: "America/New_York"
+
+    every_hour: &every_hour
+      interval: 3600
+      timezone: "UTC"
+
+    business_hours: &business_hours
+      cron: "0 9-17 * * 1-5" # Every hour 9 AM - 5 PM, Mon-Fri
+      timezone: "America/New_York"
+
+  work_pools:
+    azure_container_instance: &aci_pool
+      name: azure-aci-pool
+      work_queue_name: default
       job_variables:
+        image: "{{ build-image.image }}"
+        cpu: 1.0
+        memory: 2.0
         env:
-          EXECUTION_ENVIRONMENT: staging
-          MY_NOT_SO_SECRET_CONFIG: plumbus
+          AZURE_STORAGE_CONNECTION_STRING: "{{ $AZURE_STORAGE_CONNECTION_STRING }}"
+          EXECUTION_ENVIRONMENT: "{{ $ENVIRONMENT or 'production' }}"
+
+    azure_kubernetes: &aks_pool
+      name: azure-aks-pool
+      work_queue_name: default
+      job_variables:
+        image: "{{ build-image.image }}"
+        namespace: prefect
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "500m"
+          limits:
+            memory: "2Gi"
+            cpu: "2000m"
+
+  concurrency:
+    standard: &standard_concurrency
+      limit: 5
+      collision_strategy: ENQUEUE
+
+    high_priority: &high_priority_concurrency
+      limit: 10
+      collision_strategy: CANCEL_NEW
+
+# ============================================================================
+# DEPLOYMENTS - Multiple deployment configurations
+# ============================================================================
+deployments:
+  # Production deployment - runs daily in Azure Container Instances
+  - name: production-deployment
+    version: "{{ $IMAGE_TAG or 'latest' }}"
+    tags:
+      - production
+      - azure
+      - daily
+    description: "Production customer processing flow running on Azure ACI"
+    entrypoint: 01_getting_started.py:customer_flow
+    schedule: *daily_morning
+    concurrency_limit: *standard_concurrency
+    work_pool: *aci_pool
+    parameters:
+      environment: production
+    enforce_parameter_schema: true
+
+  # Staging deployment - runs hourly for testing
+  - name: staging-deployment
+    version: "{{ $IMAGE_TAG or 'latest' }}"
+    tags:
+      - staging
+      - azure
+      - testing
+    description: "Staging deployment for testing on Azure AKS"
+    entrypoint: 01_getting_started.py:customer_flow
+    schedule: *every_hour
+    work_pool: *aks_pool
+    parameters:
+      environment: staging
+
+  # On-demand deployment - no schedule, manual triggers only
+  - name: on-demand-deployment
+    version: "{{ $IMAGE_TAG or 'latest' }}"
+    tags:
+      - on-demand
+      - azure
+    description: "On-demand processing for ad-hoc runs"
+    entrypoint: 01_getting_started.py:customer_flow
+    work_pool: *aci_pool
+    concurrency_limit: *high_priority_concurrency
+    parameters:
+      environment: production
+
+  # Business hours deployment - Azure Functions style
+  - name: business-hours-deployment
+    version: "{{ $IMAGE_TAG or 'latest' }}"
+    tags:
+      - business-hours
+      - azure
+    description: "Runs during business hours on weekdays"
+    entrypoint: 01_getting_started.py:customer_flow
+    schedule: *business_hours
+    work_pool: *aci_pool
